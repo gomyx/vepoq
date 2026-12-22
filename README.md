@@ -1,107 +1,73 @@
 # vepoq
 
-I wrote vepoq after the third time changelog bump in version strings broke a release; it is one TypeScript file.
+Kernel module dependency explainer tool: vepoq shows why a Linux driver is loaded, what holds it and whether it can be removed.
 
-vepoq - changelog bump for version strings, in TypeScript
+## Module in use
 
-## More docs
+Trying to unload a module often ends with a one line refusal and no hint of who is responsible. The information is spread across `lsmod`, sysfs, udev and the boot configuration. vepoq gathers it into one view.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-
-## Motivation
-
-Background. A leading v is common in tags but not part of the semver grammar. On top of that, numeric pre-release identifiers compare numerically, others lexically.
-
-## Getting it
+## Usage
 
 ```sh
-npm install github:gomyx/vepoq
+vepoq btusb
+vepoq --remove-plan nvidia
+vepoq --why-loaded pcspkr
 ```
 
-Single file, standard library only. Works on Node 20 or newer.
+Nothing is loaded or unloaded by any of these.
 
-## Running it
+## Holders
 
-```sh
-npx vepoq sample.semver
-```
+Dependent modules are listed recursively, then open file descriptors on device nodes, mounted filesystems and network interfaces bound to the driver. The reference count from the kernel is compared with what was found, and an unexplained remainder is stated openly.
 
-From code:
+## Why it was loaded
 
-```ts
-import { run } from "./index";
+A module arrives because hardware matched an alias, because a configuration file listed it, because another module required it or because someone ran a command. vepoq checks each and reports the evidence, including the matching modalias string for hardware.
 
-process.exitCode = run(["--fail-fast", "sample.semver"]);
-```
+## Removal plan
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+The plan is an ordered list of commands: stop these services, unmount this, remove these modules in this order. It is printed for you to run, and steps that would cut the network or the root filesystem are marked in red.
 
-## Flags
+## Keeping it out
 
-| Option | Effect |
-|---|---|
-| `--format ndjson` | one JSON object per finding |
-| `--silent` | suppress output; rely on the exit code |
-| `--limit N` | inspect at most N versions |
-| `--write` | save a repaired copy as <input>.fixed |
-| `-` | read from stdin |
+A blacklist entry stops automatic loading by alias but does not stop another module from pulling the driver in. The report shows which form is needed and whether the initramfs must be rebuilt for it to apply during early boot. Forgetting that second step is why a blacklisted driver keeps coming back.
 
-## What it catches
+## Parameters
 
-- Leading zeros in numeric fields are invalid.
-- Pre-release versions sort before the release with the same core version.
-- Caret ranges treat 0.x versions differently from 1.x and above.
-- Build metadata after + is ignored for precedence.
+Current parameter values are read from sysfs and shown with their descriptions, marking those that differ from the default and naming the file that set them.
 
-## Questions
+## Signatures and taint
 
-**Is the ordering deterministic?**
-Findings are ordered by position, then by rule name.
+Unsigned or out of tree modules taint the kernel, and the report explains the flag letters in words. Under secure boot an unsigned module will not load at all.
 
-**How big can inputs be?**
-Inputs are processed version by version, so size is bounded by disk, not memory.
+## Permissions
 
-**Why one file?**
-So it can be vendored into a repo and reviewed in a few minutes.
+Most information is readable by any user. Open device handles belonging to other users need root, and the output says when that section is incomplete.
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+## Exit status
 
+0 if removable now, 1 if something holds it, 2 if no such module exists.
 
-## Known gaps
+## Built in drivers
 
-Only the common dialects are covered; exotic ones are reported as unknown.
+Some drivers are compiled into the kernel and have no module to remove. The tool says so and lists the boot parameter that disables one where such a parameter exists.
 
-## Helping out
+## Requirements
 
-Patches with a fixture are easy to merge.
+It needs a mounted sysfs and the standard kmod utilities, and it runs on any modern distribution.
 
-## Notes on version strings
+## Comparing boots
 
-A leading v is common in tags but not part of the semver grammar. Numeric pre-release identifiers compare numerically, others lexically. Leading zeros in numeric fields are invalid. Pre-release versions sort before the release with the same core version. Caret ranges treat 0.x versions differently from 1.x and above. Build metadata after + is ignored for precedence.
+`--snapshot` records the loaded modules with their reasons, and comparing two snapshots shows what a kernel upgrade or a new device changed. This is quicker than reading two boot logs side by side.
 
-## Sample output
+## Container hosts
 
-```
-vepoq [pass] version #1: a leading v is common in tags but not part of the semver gra
-vepoq [repair] version #2: numeric pre-release identifiers compare numerically, others 
-vepoq [note] version #3: leading zeros in numeric fields are invalid
-vepoq [repair] version #4: pre-release versions sort before the release with the same c
-vepoq [repair] version #5: caret ranges treat 0.x versions differently from 1.x and abo
-vepoq [note] version #6: build metadata after + is ignored for precedence
-vepoq [note] version #7: a leading v is common in tags but not part of the semver gra
-vepoq [pass] version #8: numeric pre-release identifiers compare numerically, others 
-```
+Modules are shared by the host and every container, so a container cannot load its own. When run inside one, the tool explains that and shows what the host has loaded as far as it can see.
 
-## Tests
+## Installing
 
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
+It is a single script, safe to copy to a rescue system.
 
-## Choices made
+## Firmware
 
-Ambiguity is reported, never guessed. Strict by default, with flags to loosen. Output is ordered and reproducible.
-
-## History
-
-- main: work in progress.
+A driver can load successfully and still fail because its firmware file is missing from disk. The report lists the firmware each module asks for and marks the ones that cannot be found, along with the kernel log line if one is readable.
